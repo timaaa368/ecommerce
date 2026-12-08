@@ -1,0 +1,236 @@
+
+x-postgres-environment: &postgres-environment
+  POSTGRES_USER: ecommerce
+  POSTGRES_PASSWORD: ecommerce
+
+x-postgres-defaults: &postgres-defaults
+  image: postgres:16-alpine
+  restart: unless-stopped
+  environment:
+    <<: *postgres-environment
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U ecommerce -d $${POSTGRES_DB}"]
+    interval: 5s
+    timeout: 5s
+    retries: 10
+
+services:
+  auth-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: auth
+    volumes:
+      - auth-db-data:/var/lib/postgresql/data
+
+  users-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: users
+    volumes:
+      - users-db-data:/var/lib/postgresql/data
+
+  products-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: products
+    volumes:
+      - products-db-data:/var/lib/postgresql/data
+
+  orders-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: orders
+    volumes:
+      - orders-db-data:/var/lib/postgresql/data
+
+  cart-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: cart
+    volumes:
+      - cart-db-data:/var/lib/postgresql/data
+
+  inventory-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: inventory
+    volumes:
+      - inventory-db-data:/var/lib/postgresql/data
+
+  feed-db:
+    <<: *postgres-defaults
+    environment:
+      <<: *postgres-environment
+      POSTGRES_DB: feed
+    volumes:
+      - feed-db-data:/var/lib/postgresql/data
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ecommerce
+      RABBITMQ_DEFAULT_PASS: ecommerce
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  minio:
+    image: pgsty/silo:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  auth:
+    build: ./services/auth
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@auth-db:5432/auth
+      JWT_SECRET: local-development-only
+      JWT_ALGORITHM: HS256
+      RABBIT_URL: amqp://ecommerce:ecommerce@rabbitmq:5672/
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+
+  users:
+    build: ./services/users
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@users-db:5432/users
+      JWT_SECRET: local-development-only
+      JWT_ALGORITHM: HS256
+      RABBIT_URL: amqp://ecommerce:ecommerce@rabbitmq:5672/
+    depends_on:
+      users-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8002:8000"
+
+  products:
+    build: ./services/products
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@products-db:5432/products
+      JWT_SECRET: local-development-only
+      JWT_ALGORITHM: HS256
+      RABBIT_URL: amqp://ecommerce:ecommerce@rabbitmq:5672/
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: minio
+      MINIO_SECRET_KEY: minio_password
+      MINIO_BUCKET: products
+      MINIO_PUBLIC_URL: http://localhost:9000
+    depends_on:
+      products-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    ports:
+      - "8003:8000"
+
+  orders:
+    build: ./services/orders
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@orders-db:5432/orders
+      CART_SERVICE_URL: http://cart:8000/api/v1/cart
+      INVENTORY_SERVICE_URL: http://inventory:8000/api/v1/inventory
+      PRODUCT_SERVICE_URL: http://products:8000/api/v1/products
+      JWT_SECRET: local-development-only
+      JWT_ALGORITHM: HS256
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      cart:
+        condition: service_started
+      inventory:
+        condition: service_started
+      products:
+        condition: service_started
+    ports:
+      - "8004:8000"
+
+  cart:
+    build: ./services/cart
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@cart-db:5432/cart
+      INVENTORY_SERVICE_URL: http://inventory:8000/api/v1/inventory
+      JWT_SECRET: local-development-only
+      JWT_ALGORITHM: HS256
+    depends_on:
+      cart-db:
+        condition: service_healthy
+      inventory:
+        condition: service_started
+    ports:
+      - "8005:8000"
+
+  inventory:
+    build: ./services/inventory
+    restart: unless-stopped
+    environment:
+      PORT: "8000"
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@inventory-db:5432/inventory
+      RABBIT_URL: amqp://ecommerce:ecommerce@rabbitmq:5672/
+    depends_on:
+      inventory-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8006:8000"
+
+  feed:
+    build: ./services/feed
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://ecommerce:ecommerce@feed-db:5432/feed
+      RABBIT_URL: amqp://ecommerce:ecommerce@rabbitmq:5672/
+    depends_on:
+      feed-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8007:8000"
+
+volumes:
+  auth-db-data:
+  users-db-data:
+  products-db-data:
+  orders-db-data:
+  cart-db-data:
+  inventory-db-data:
+  feed-db-data:
+  minio-data:

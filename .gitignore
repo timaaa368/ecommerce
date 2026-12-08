@@ -1,0 +1,44 @@
+# ===========================
+# Python related
+# ===========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pyc
+*.pyd
+*.env
+.env
+.env.*
+!.env.example
+env/
+venv/
+.venv/
+node_modules/
+dist/
+.vite/
+
+# ===========================
+# Docker related
+# ===========================
+docker-compose.override.yml
+*.dockerignore
+
+# ===========================
+# IDEs / editors
+# ===========================
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+
+# ===========================
+# OS files
+# ===========================
+.DS_Store
+Thumbs.db
+
+# ===========================
+# Logs
+# ===========================
+*.log
